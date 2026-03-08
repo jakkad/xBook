@@ -16,6 +16,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     sendResponse({ ok: true });
   } else if (msg.type === "STOP_SYNC") {
     syncState.stop = true;
+    // Tell the content script in the tab to stop immediately
+    if (syncState.tabId) {
+      chrome.tabs.sendMessage(syncState.tabId, { type: "XBOOK_STOP" }).catch(() => {});
+    }
     sendResponse({ ok: true });
   } else if (msg.type === "GET_STATUS") {
     sendResponse({
@@ -31,7 +35,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     handleBatch(msg.posts, msg.done, msg.total);
     sendResponse({ ok: true });
   }
-  return true; // keep channel open for async
+  return true;
 });
 
 async function startSync(config) {
@@ -45,11 +49,28 @@ async function startSync(config) {
     tabId: null,
   };
 
-  broadcast({ type: "SYNC_PROGRESS", message: "Opening X bookmarks page...", synced: 0, batch: 0 });
+  broadcast({ type: "SYNC_PROGRESS", message: "Fetching existing bookmarks...", synced: 0, batch: 0 });
 
   try {
-    // Open or reuse X bookmarks tab
-    const tabs = await chrome.tabs.query({ url: ["https://x.com/i/bookmarks*", "https://twitter.com/i/bookmarks*"] });
+    // Fetch existing tweet IDs so content script can skip already-synced posts
+    let knownIds = [];
+    try {
+      const idsRes = await fetch(`${config.dashUrl}/api/bookmarks/ids`);
+      if (idsRes.ok) knownIds = await idsRes.json();
+    } catch {}
+
+    broadcast({
+      type: "SYNC_PROGRESS",
+      message: knownIds.length > 0
+        ? `Resuming — ${knownIds.length} already synced`
+        : "Starting fresh sync...",
+      synced: 0, batch: 0,
+    });
+
+    // Open or reuse the X bookmarks tab
+    const tabs = await chrome.tabs.query({
+      url: ["https://x.com/i/bookmarks*", "https://twitter.com/i/bookmarks*"],
+    });
     let tab;
     if (tabs.length > 0) {
       tab = tabs[0];
@@ -59,14 +80,14 @@ async function startSync(config) {
     }
     syncState.tabId = tab.id;
 
-    // Wait for page to load, then inject content script trigger
     await waitForTabLoad(tab.id);
-    await sleep(2000); // Let React render
+    await sleep(2500); // Let X's React render
 
+    // Inject a small trigger script — the content script receives the postMessage
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: startContentScrape,
-      args: [config],
+      func: (cfg) => window.postMessage({ type: "XBOOK_START", config: cfg }, "*"),
+      args: [{ ...config, knownIds }],
     });
   } catch (err) {
     broadcast({ type: "SYNC_ERROR", error: err.message });
@@ -91,7 +112,6 @@ async function handleBatch(posts, done, total) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(posts),
       });
-
       if (!res.ok) throw new Error(`Dashboard returned ${res.status}`);
       const data = await res.json();
       syncState.synced += data.saved;
@@ -106,7 +126,7 @@ async function handleBatch(posts, done, total) {
 
   broadcast({
     type: "SYNC_PROGRESS",
-    message: done ? "Finalizing..." : `Syncing batch ${syncState.batch}...`,
+    message: done ? "Finalizing..." : `Batch ${syncState.batch} — ${syncState.synced} saved`,
     synced: syncState.synced,
     batch: syncState.batch,
     total: syncState.total,
@@ -115,13 +135,7 @@ async function handleBatch(posts, done, total) {
 
   if (done) {
     syncState.syncing = false;
-    broadcast({
-      type: "SYNC_DONE",
-      synced: syncState.synced,
-      total: syncState.total,
-    });
-
-    // Close the tab
+    broadcast({ type: "SYNC_DONE", synced: syncState.synced, total: syncState.total });
     if (syncState.tabId) {
       try { await chrome.tabs.remove(syncState.tabId); } catch {}
     }
@@ -129,7 +143,7 @@ async function handleBatch(posts, done, total) {
 }
 
 function broadcast(msg) {
-  chrome.runtime.sendMessage(msg).catch(() => {}); // popup may be closed
+  chrome.runtime.sendMessage(msg).catch(() => {});
 }
 
 function waitForTabLoad(tabId) {
@@ -146,10 +160,4 @@ function waitForTabLoad(tabId) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
-}
-
-// This function is injected into the X page and runs the scraper
-function startContentScrape(config) {
-  // Signal the content script to start
-  window.postMessage({ type: "XBOOK_START", config }, "*");
 }
