@@ -1,9 +1,11 @@
 /**
  * Import categorized bookmarks from CSV into SQLite.
  *
- * Usage:
- *   node import-categories.mjs [path/to/file.csv]
- *   Defaults to: bookmarks-categorized.csv
+ * Usage (run from project root):
+ *   node categorizer/import.mjs                              # default input file
+ *   node categorizer/import.mjs path/to/custom.csv          # custom file
+ *
+ * Default input: categorizer/data/bookmarks-categorized.csv
  *
  * Expected CSV columns (header row required):
  *   id, category, tags
@@ -16,13 +18,18 @@
  */
 
 import { createRequire } from "module";
-const require = createRequire(import.meta.url);
-const Database = require("./dashboard/node_modules/better-sqlite3");
+import { fileURLToPath } from "url";
+import { dirname, resolve } from "path";
 import { readFileSync } from "fs";
-import { resolve } from "path";
 
-const DB_PATH = resolve("dashboard/prisma/dev.db");
-const IN_PATH = resolve(process.argv[2] ?? "bookmarks-categorized.csv");
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const Database = require(resolve(__dirname, "../dashboard/node_modules/better-sqlite3"));
+
+const DB_PATH = resolve(__dirname, "../dashboard/prisma/dev.db");
+const IN_PATH = process.argv[2]
+  ? resolve(process.argv[2])
+  : resolve(__dirname, "data/bookmarks-categorized.csv");
 
 // ── CSV parser (handles quoted fields) ────────────────────────────────────────
 
@@ -36,7 +43,7 @@ function parseCSV(text) {
     while (i < line.length) {
       if (line[i] === '"') {
         let cell = "";
-        i++; // skip opening quote
+        i++;
         while (i < line.length) {
           if (line[i] === '"' && line[i + 1] === '"') { cell += '"'; i += 2; }
           else if (line[i] === '"') { i++; break; }
@@ -81,7 +88,6 @@ if (idxId === -1 || idxCat === -1 || idxTags === -1) {
 
 const db = new Database(DB_PATH);
 
-// Prepared statements
 const getCategory = db.prepare("SELECT id FROM Category WHERE lower(name) = lower(?)");
 const insertCategory = db.prepare(
   "INSERT OR IGNORE INTO Category (id, name, color, createdAt) VALUES (?, ?, ?, ?)"
@@ -122,7 +128,6 @@ let applied = 0, skipped = 0;
 const applyRow = db.transaction((postId, categoryName, tagNames) => {
   if (!checkPost.get(postId)) { skipped++; return; }
 
-  // Get or create category
   let cat = getCategory.get(categoryName);
   if (!cat) {
     const color = CATEGORY_COLORS[categoryName.toLowerCase()] ?? "#71717a";
@@ -131,7 +136,6 @@ const applyRow = db.transaction((postId, categoryName, tagNames) => {
   }
   upsertPostCategory.run(postId, cat.id);
 
-  // Get or create each tag
   for (const tagName of tagNames) {
     if (!tagName) continue;
     let tag = getTag.get(tagName);
@@ -152,7 +156,6 @@ for (const row of dataRows) {
 
   if (!postId || !categoryName) continue;
 
-  // Tags can be semicolon or comma separated
   const tagNames = tagsRaw.split(/[;,]/).map((t) => t.trim().toLowerCase()).filter(Boolean);
 
   try {
