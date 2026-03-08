@@ -192,8 +192,11 @@ async function handleBatch(posts, done, total) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(posts),
       });
-      if (!res.ok) throw new Error(`Dashboard returned ${res.status}`);
       const data = await res.json();
+      if (!res.ok) {
+        // Surface the actual server error (e.g. stale Prisma client, DB locked)
+        throw new Error(data.error || `Dashboard returned ${res.status}`);
+      }
       syncState.synced += data.saved;
     } catch (err) {
       broadcast({ type: "SYNC_ERROR", error: `Failed to save batch: ${err.message}` });
