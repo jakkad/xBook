@@ -1,0 +1,155 @@
+// Background service worker — orchestrates sync
+
+let syncState = {
+  syncing: false,
+  tabId: null,
+  config: null,
+  synced: 0,
+  batch: 0,
+  total: null,
+  stop: false,
+};
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === "START_SYNC") {
+    startSync(msg.config);
+    sendResponse({ ok: true });
+  } else if (msg.type === "STOP_SYNC") {
+    syncState.stop = true;
+    sendResponse({ ok: true });
+  } else if (msg.type === "GET_STATUS") {
+    sendResponse({
+      syncing: syncState.syncing,
+      progress: syncState.syncing ? {
+        synced: syncState.synced,
+        batch: syncState.batch,
+        total: syncState.total,
+        message: "Syncing...",
+      } : null,
+    });
+  } else if (msg.type === "CONTENT_BATCH") {
+    handleBatch(msg.posts, msg.done, msg.total);
+    sendResponse({ ok: true });
+  }
+  return true; // keep channel open for async
+});
+
+async function startSync(config) {
+  syncState = {
+    syncing: true,
+    config,
+    synced: 0,
+    batch: 0,
+    total: null,
+    stop: false,
+    tabId: null,
+  };
+
+  broadcast({ type: "SYNC_PROGRESS", message: "Opening X bookmarks page...", synced: 0, batch: 0 });
+
+  try {
+    // Open or reuse X bookmarks tab
+    const tabs = await chrome.tabs.query({ url: ["https://x.com/i/bookmarks*", "https://twitter.com/i/bookmarks*"] });
+    let tab;
+    if (tabs.length > 0) {
+      tab = tabs[0];
+      await chrome.tabs.reload(tab.id);
+    } else {
+      tab = await chrome.tabs.create({ url: "https://x.com/i/bookmarks", active: true });
+    }
+    syncState.tabId = tab.id;
+
+    // Wait for page to load, then inject content script trigger
+    await waitForTabLoad(tab.id);
+    await sleep(2000); // Let React render
+
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: startContentScrape,
+      args: [config],
+    });
+  } catch (err) {
+    broadcast({ type: "SYNC_ERROR", error: err.message });
+    syncState.syncing = false;
+  }
+}
+
+async function handleBatch(posts, done, total) {
+  if (syncState.stop) {
+    broadcast({ type: "SYNC_ERROR", error: "Stopped by user" });
+    syncState.syncing = false;
+    return;
+  }
+
+  syncState.batch++;
+  syncState.total = total;
+
+  if (posts.length > 0) {
+    try {
+      const res = await fetch(`${syncState.config.dashUrl}/api/bookmarks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(posts),
+      });
+
+      if (!res.ok) throw new Error(`Dashboard returned ${res.status}`);
+      const data = await res.json();
+      syncState.synced += data.saved;
+    } catch (err) {
+      broadcast({ type: "SYNC_ERROR", error: `Failed to save batch: ${err.message}` });
+      syncState.syncing = false;
+      return;
+    }
+  }
+
+  const progress = total ? Math.round((syncState.synced / total) * 100) : undefined;
+
+  broadcast({
+    type: "SYNC_PROGRESS",
+    message: done ? "Finalizing..." : `Syncing batch ${syncState.batch}...`,
+    synced: syncState.synced,
+    batch: syncState.batch,
+    total: syncState.total,
+    progress,
+  });
+
+  if (done) {
+    syncState.syncing = false;
+    broadcast({
+      type: "SYNC_DONE",
+      synced: syncState.synced,
+      total: syncState.total,
+    });
+
+    // Close the tab
+    if (syncState.tabId) {
+      try { await chrome.tabs.remove(syncState.tabId); } catch {}
+    }
+  }
+}
+
+function broadcast(msg) {
+  chrome.runtime.sendMessage(msg).catch(() => {}); // popup may be closed
+}
+
+function waitForTabLoad(tabId) {
+  return new Promise((resolve) => {
+    function listener(id, changeInfo) {
+      if (id === tabId && changeInfo.status === "complete") {
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve();
+      }
+    }
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+// This function is injected into the X page and runs the scraper
+function startContentScrape(config) {
+  // Signal the content script to start
+  window.postMessage({ type: "XBOOK_START", config }, "*");
+}

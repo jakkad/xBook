@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xBook Sync</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      width: 320px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #09090b;
+      color: #fafafa;
+      padding: 16px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .header h1 {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+    }
+
+    .header .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #52525b;
+      margin-left: auto;
+    }
+
+    .header .dot.connected { background: #22c55e; }
+
+    .status-box {
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      color: #a1a1aa;
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-box .icon { font-size: 16px; }
+
+    .progress-bar {
+      height: 4px;
+      background: #27272a;
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 12px;
+      display: none;
+    }
+
+    .progress-bar.visible { display: block; }
+
+    .progress-fill {
+      height: 100%;
+      background: #6366f1;
+      border-radius: 2px;
+      transition: width 0.3s ease;
+      width: 0%;
+    }
+
+    .stats {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .stat {
+      flex: 1;
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+    }
+
+    .stat .value {
+      font-size: 20px;
+      font-weight: 700;
+      color: #fafafa;
+    }
+
+    .stat .label {
+      font-size: 10px;
+      color: #71717a;
+      margin-top: 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: none;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s, background 0.2s;
+    }
+
+    .btn-primary {
+      background: #6366f1;
+      color: white;
+    }
+
+    .btn-primary:hover { background: #4f46e5; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-danger {
+      background: #18181b;
+      color: #ef4444;
+      border: 1px solid #27272a;
+      margin-top: 8px;
+    }
+
+    .btn-danger:hover { background: #27272a; }
+
+    .settings {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid #27272a;
+    }
+
+    .settings label {
+      font-size: 11px;
+      color: #71717a;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .settings input {
+      width: 100%;
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 6px 8px;
+      color: #fafafa;
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+
+    .settings input:focus {
+      outline: none;
+      border-color: #6366f1;
+    }
+
+    .link {
+      display: block;
+      text-align: center;
+      font-size: 11px;
+      color: #6366f1;
+      margin-top: 8px;
+      text-decoration: none;
+    }
+
+    .link:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span style="font-size:18px">🔖</span>
+    <h1>xBook Sync</h1>
+    <span class="dot" id="statusDot"></span>
+  </div>
+
+  <div class="status-box">
+    <span class="icon" id="statusIcon">💤</span>
+    <span id="statusText">Ready to sync</span>
+  </div>
+
+  <div class="progress-bar" id="progressBar">
+    <div class="progress-fill" id="progressFill"></div>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="value" id="statSynced">0</div>
+      <div class="label">Synced</div>
+    </div>
+    <div class="stat">
+      <div class="value" id="statBatch">0</div>
+      <div class="label">Batch</div>
+    </div>
+    <div class="stat">
+      <div class="value" id="statTotal">—</div>
+      <div class="label">Found</div>
+    </div>
+  </div>
+
+  <button class="btn btn-primary" id="syncBtn">Start Sync</button>
+  <button class="btn btn-danger" id="stopBtn" style="display:none">Stop</button>
+
+  <div class="settings">
+    <label>Dashboard URL</label>
+    <input type="text" id="dashUrl" value="http://localhost:3000" />
+    <label>Delay between batches (ms)</label>
+    <input type="number" id="delay" value="3000" min="1000" max="15000" step="500" />
+    <label>Batch size</label>
+    <input type="number" id="batchSize" value="20" min="5" max="50" />
+  </div>
+
+  <a href="#" class="link" id="openDash">Open Dashboard →</a>
+
+  <script src="popup.js"></script>
+</body>
+</html>
