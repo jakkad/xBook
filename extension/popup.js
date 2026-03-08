@@ -1,7 +1,9 @@
 // State
 let isSyncing = false;
+let isCounting = false;
 
 const syncBtn = document.getElementById("syncBtn");
+const countBtn = document.getElementById("countBtn");
 const stopBtn = document.getElementById("stopBtn");
 const statusText = document.getElementById("statusText");
 const statusIcon = document.getElementById("statusIcon");
@@ -53,6 +55,10 @@ chrome.runtime.onMessage.addListener((msg) => {
     onSyncDone(msg);
   } else if (msg.type === "SYNC_ERROR") {
     onSyncError(msg.error);
+  } else if (msg.type === "COUNT_PROGRESS") {
+    onCountProgress(msg.count);
+  } else if (msg.type === "COUNT_DONE") {
+    onCountDone(msg.count, msg.stopped);
   }
 });
 
@@ -65,8 +71,10 @@ chrome.runtime.sendMessage({ type: "GET_STATUS" }, (res) => {
   }
 });
 
+// ── Sync ──────────────────────────────────────────────────────────────
+
 syncBtn.addEventListener("click", async () => {
-  if (isSyncing) return;
+  if (isSyncing || isCounting) return;
 
   const dashUrl = dashUrlInput.value.trim();
   const delay = parseInt(delayInput.value) || 3000;
@@ -84,7 +92,6 @@ syncBtn.addEventListener("click", async () => {
     return;
   }
 
-  // Tell background to start sync
   isSyncing = true;
   setUIState("syncing");
   setStatus("syncing", "⏳", "Opening X bookmarks...");
@@ -98,12 +105,54 @@ syncBtn.addEventListener("click", async () => {
   });
 });
 
-stopBtn.addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "STOP_SYNC" });
-  isSyncing = false;
-  setUIState("idle");
-  setStatus("idle", "🛑", "Stopped by user");
+// ── Count ─────────────────────────────────────────────────────────────
+
+countBtn.addEventListener("click", () => {
+  if (isSyncing || isCounting) return;
+
+  isCounting = true;
+  setUIState("counting");
+  setStatus("syncing", "🔢", "Opening X bookmarks to count...");
+  statTotal.textContent = "—";
+
+  chrome.runtime.sendMessage({ type: "START_COUNT" });
 });
+
+function onCountProgress(count) {
+  isCounting = true;
+  setUIState("counting");
+  setStatus("syncing", "🔢", `Counting... ${count.toLocaleString()} found so far`);
+  statTotal.textContent = count.toLocaleString();
+}
+
+function onCountDone(count, stopped) {
+  isCounting = false;
+  setUIState("idle");
+  const msg = stopped
+    ? `Stopped — ${count.toLocaleString()} counted`
+    : `Total: ${count.toLocaleString()} bookmarks`;
+  setStatus("done", "🔢", msg);
+  statTotal.textContent = count.toLocaleString();
+  chrome.storage.local.set({ lastStats: { synced: parseInt(statSynced.textContent) || 0, total: count } });
+}
+
+// ── Stop ──────────────────────────────────────────────────────────────
+
+stopBtn.addEventListener("click", () => {
+  if (isSyncing) {
+    chrome.runtime.sendMessage({ type: "STOP_SYNC" });
+    isSyncing = false;
+    setUIState("idle");
+    setStatus("idle", "🛑", "Stopped by user");
+  } else if (isCounting) {
+    chrome.runtime.sendMessage({ type: "STOP_COUNT" });
+    isCounting = false;
+    setUIState("idle");
+    setStatus("idle", "🛑", "Count stopped");
+  }
+});
+
+// ── Progress handlers ─────────────────────────────────────────────────
 
 function updateProgress(msg) {
   isSyncing = true;
@@ -136,15 +185,28 @@ function onSyncError(error) {
   progressBar.classList.remove("visible");
 }
 
+// ── UI helpers ────────────────────────────────────────────────────────
+
 function setUIState(state) {
   if (state === "syncing") {
     syncBtn.disabled = true;
     syncBtn.textContent = "Syncing...";
+    countBtn.disabled = true;
     stopBtn.style.display = "block";
+    stopBtn.textContent = "Stop Sync";
     progressBar.classList.add("visible");
+  } else if (state === "counting") {
+    syncBtn.disabled = true;
+    countBtn.disabled = true;
+    countBtn.textContent = "Counting...";
+    stopBtn.style.display = "block";
+    stopBtn.textContent = "Stop Count";
+    progressBar.classList.remove("visible");
   } else {
     syncBtn.disabled = false;
     syncBtn.textContent = "Start Sync";
+    countBtn.disabled = false;
+    countBtn.textContent = "Count Bookmarks";
     stopBtn.style.display = "none";
   }
 }

@@ -12,6 +12,11 @@ let syncState = {
   stop: false,
 };
 
+let countState = {
+  counting: false,
+  tabId: null,
+};
+
 // Restore state from storage on startup (service worker may have been killed)
 chrome.storage.session.get("syncState", (data) => {
   if (data.syncState) syncState = data.syncState;
@@ -42,6 +47,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         message: "Syncing...",
       } : null,
     });
+  } else if (msg.type === "START_COUNT") {
+    if (!syncState.syncing && !countState.counting) startCount();
+    sendResponse({ ok: true });
+  } else if (msg.type === "STOP_COUNT") {
+    countState.counting = false;
+    if (countState.tabId) {
+      chrome.tabs.sendMessage(countState.tabId, { type: "XBOOK_STOP" }).catch(() => {});
+    }
+    sendResponse({ ok: true });
+  } else if (msg.type === "COUNT_UPDATE") {
+    broadcast({ type: "COUNT_PROGRESS", count: msg.count });
+    sendResponse({ ok: true });
+  } else if (msg.type === "COUNT_DONE") {
+    countState.counting = false;
+    broadcast({ type: "COUNT_DONE", count: msg.count, stopped: !!msg.stopped });
+    if (countState.tabId) {
+      try { chrome.tabs.remove(countState.tabId); } catch {}
+      countState.tabId = null;
+    }
+    sendResponse({ ok: true });
   } else if (msg.type === "CONTENT_BATCH") {
     // Restore state from session storage in case service worker was restarted
     chrome.storage.session.get("syncState", (data) => {
@@ -111,6 +136,36 @@ async function startSync(config) {
     broadcast({ type: "SYNC_ERROR", error: err.message });
     syncState.syncing = false;
     saveState();
+  }
+}
+
+async function startCount() {
+  countState = { counting: true, tabId: null };
+  broadcast({ type: "COUNT_PROGRESS", count: 0 });
+
+  try {
+    const tabs = await chrome.tabs.query({
+      url: ["https://x.com/i/bookmarks*", "https://twitter.com/i/bookmarks*"],
+    });
+    let tab;
+    if (tabs.length > 0) {
+      tab = tabs[0];
+      await chrome.tabs.reload(tab.id);
+    } else {
+      tab = await chrome.tabs.create({ url: "https://x.com/i/bookmarks", active: true });
+    }
+    countState.tabId = tab.id;
+
+    await waitForTabLoad(tab.id);
+    await sleep(2500);
+
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => window.postMessage({ type: "XBOOK_COUNT" }, "*"),
+    });
+  } catch (err) {
+    broadcast({ type: "COUNT_DONE", count: 0, stopped: true });
+    countState.counting = false;
   }
 }
 

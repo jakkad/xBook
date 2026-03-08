@@ -8,19 +8,25 @@
   let knownTweetIds = new Set();  // IDs already in dashboard (skip sending, but keep scrolling)
   let allPosts = [];
 
-  // Listen for start signal from background
+  // Count mode (scroll without saving)
+  let counting = false;
+  let countedIds = new Set();
+
+  // Listen for start/count signals from background
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;
     if (event.data?.type === "XBOOK_START") {
       config = event.data.config;
       knownTweetIds = new Set(config.knownIds || []);
-      if (!running) startScraping();
+      if (!running && !counting) startScraping();
+    } else if (event.data?.type === "XBOOK_COUNT") {
+      if (!running && !counting) startCounting();
     }
   });
 
   // Listen for stop signal from background
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "XBOOK_STOP") running = false;
+    if (msg.type === "XBOOK_STOP") { running = false; counting = false; }
   });
 
   async function startScraping() {
@@ -37,11 +43,15 @@
   }
 
   async function scrapeLoop() {
+    // noNewCount only increments when zero articles are newly encountered this scroll.
+    // If articles are visible but all already-synced (knownTweetIds), anyNewlySeen=true
+    // and noNewCount stays at 0 — lets the extension scroll past a large synced backlog
+    // to reach older unsynced posts without hitting the stop threshold prematurely.
     let noNewCount = 0;
-    const MAX_NO_NEW = 10; // Must see no new posts for 10 consecutive scrolls before stopping
+    const MAX_NO_NEW = 8;
 
     while (running) {
-      const newPosts = scrapeVisible();
+      const { newPosts, anyNewlySeen } = scrapeVisible();
 
       if (newPosts.length > 0) {
         noNewCount = 0;
@@ -53,15 +63,16 @@
           await sendBatch(batch, false, seenTweetIds.size);
           await sleep(config.delay + randomJitter(600));
         }
-      } else {
+      } else if (!anyNewlySeen) {
+        // No articles newly encountered at all — true end of page or scroll is stuck
         noNewCount++;
         if (noNewCount >= MAX_NO_NEW) {
           await flushAndDone();
           return;
         }
       }
+      // else: articles seen but all already-synced → keep scrolling silently
 
-      // Scroll the correct container and wait for X to load new content
       doScroll();
       await sleep(3000 + randomJitter(1200));
     }
@@ -77,6 +88,7 @@
 
   function scrapeVisible() {
     const newPosts = [];
+    let anyNewlySeen = false;
     const articles = document.querySelectorAll('article[data-testid="tweet"]');
 
     for (const article of articles) {
@@ -85,6 +97,7 @@
         if (!post) continue;
         if (seenTweetIds.has(post.tweetId)) continue;
         seenTweetIds.add(post.tweetId);
+        anyNewlySeen = true;
         // Skip known posts (already in dashboard) but still mark as seen
         // so we don't count them again. Keep scrolling — there may be new ones below.
         if (!knownTweetIds.has(post.tweetId)) {
@@ -93,7 +106,7 @@
       } catch {}
     }
 
-    return newPosts;
+    return { newPosts, anyNewlySeen };
   }
 
   function extractPost(article) {
@@ -133,7 +146,85 @@
       ? (tweetTextEl.innerText || tweetTextEl.textContent || "").trim()
       : "";
 
-    return { tweetId, authorName, username, profileImage, content, postUrl, tweetedAt };
+    // Capture media: tweet photos and video poster frames
+    const mediaUrls = [];
+    const photoImgs = article.querySelectorAll(
+      '[data-testid="tweetPhoto"] img, [data-testid="card.layoutSmall.media"] img, [data-testid="card.layoutLarge.media"] img'
+    );
+    for (const img of photoImgs) {
+      if (img.src && !img.src.includes("profile_images")) {
+        mediaUrls.push(img.src);
+      }
+    }
+    const videoEl = article.querySelector("video[poster]");
+    if (videoEl?.poster) mediaUrls.push(videoEl.poster);
+
+    return { tweetId, authorName, username, profileImage, content, mediaUrls, postUrl, tweetedAt };
+  }
+
+  // ------------------------------------------------------------------
+  // Count mode — scroll through all bookmarks and count without saving
+  // ------------------------------------------------------------------
+
+  async function startCounting() {
+    counting = true;
+    countedIds.clear();
+
+    const col = getScrollContainer();
+    if (col) col.scrollTop = 0; else window.scrollTo(0, 0);
+    await sleep(2500);
+
+    await countLoop();
+  }
+
+  async function countLoop() {
+    let noNewCount = 0;
+    const MAX_NO_NEW = 8;
+
+    while (counting) {
+      const { anyNewlySeen } = countVisible();
+
+      if (anyNewlySeen) {
+        noNewCount = 0;
+        chrome.runtime.sendMessage({ type: "COUNT_UPDATE", count: countedIds.size });
+      } else {
+        noNewCount++;
+        if (noNewCount >= MAX_NO_NEW) {
+          counting = false;
+          chrome.runtime.sendMessage({ type: "COUNT_DONE", count: countedIds.size });
+          return;
+        }
+      }
+
+      doScroll();
+      await sleep(2500 + randomJitter(800));
+    }
+
+    // Externally stopped
+    chrome.runtime.sendMessage({ type: "COUNT_DONE", count: countedIds.size, stopped: true });
+  }
+
+  function countVisible() {
+    let anyNewlySeen = false;
+    const articles = document.querySelectorAll('article[data-testid="tweet"]');
+
+    for (const article of articles) {
+      try {
+        const timeEl = article.querySelector("time");
+        const linkEl = timeEl?.closest("a");
+        if (!linkEl) continue;
+        const href = linkEl.getAttribute("href");
+        if (!href) continue;
+        const match = href.match(/\/([^/]+)\/status\/(\d+)/);
+        if (!match) continue;
+        const tweetId = match[2];
+        if (countedIds.has(tweetId)) continue;
+        countedIds.add(tweetId);
+        anyNewlySeen = true;
+      } catch {}
+    }
+
+    return { anyNewlySeen };
   }
 
   // ------------------------------------------------------------------
