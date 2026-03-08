@@ -1,4 +1,6 @@
 // Background service worker — orchestrates sync
+// NOTE: MV3 service workers are ephemeral and can be killed between events.
+// We persist syncState to chrome.storage.session so it survives restarts.
 
 let syncState = {
   syncing: false,
@@ -10,13 +12,22 @@ let syncState = {
   stop: false,
 };
 
+// Restore state from storage on startup (service worker may have been killed)
+chrome.storage.session.get("syncState", (data) => {
+  if (data.syncState) syncState = data.syncState;
+});
+
+function saveState() {
+  chrome.storage.session.set({ syncState });
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "START_SYNC") {
     startSync(msg.config);
     sendResponse({ ok: true });
   } else if (msg.type === "STOP_SYNC") {
     syncState.stop = true;
-    // Tell the content script in the tab to stop immediately
+    saveState();
     if (syncState.tabId) {
       chrome.tabs.sendMessage(syncState.tabId, { type: "XBOOK_STOP" }).catch(() => {});
     }
@@ -32,7 +43,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       } : null,
     });
   } else if (msg.type === "CONTENT_BATCH") {
-    handleBatch(msg.posts, msg.done, msg.total);
+    // Restore state from session storage in case service worker was restarted
+    chrome.storage.session.get("syncState", (data) => {
+      if (data.syncState && data.syncState.config) {
+        syncState = data.syncState;
+      }
+      handleBatch(msg.posts, msg.done, msg.total);
+    });
     sendResponse({ ok: true });
   }
   return true;
@@ -48,6 +65,7 @@ async function startSync(config) {
     stop: false,
     tabId: null,
   };
+  saveState();
 
   broadcast({ type: "SYNC_PROGRESS", message: "Fetching existing bookmarks...", synced: 0, batch: 0 });
 
@@ -79,11 +97,11 @@ async function startSync(config) {
       tab = await chrome.tabs.create({ url: "https://x.com/i/bookmarks", active: true });
     }
     syncState.tabId = tab.id;
+    saveState();
 
     await waitForTabLoad(tab.id);
-    await sleep(2500); // Let X's React render
+    await sleep(2500);
 
-    // Inject a small trigger script — the content script receives the postMessage
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: (cfg) => window.postMessage({ type: "XBOOK_START", config: cfg }, "*"),
@@ -92,13 +110,20 @@ async function startSync(config) {
   } catch (err) {
     broadcast({ type: "SYNC_ERROR", error: err.message });
     syncState.syncing = false;
+    saveState();
   }
 }
 
 async function handleBatch(posts, done, total) {
+  if (!syncState.config) {
+    broadcast({ type: "SYNC_ERROR", error: "Session lost — please restart sync." });
+    return;
+  }
+
   if (syncState.stop) {
     broadcast({ type: "SYNC_ERROR", error: "Stopped by user" });
     syncState.syncing = false;
+    saveState();
     return;
   }
 
@@ -118,9 +143,12 @@ async function handleBatch(posts, done, total) {
     } catch (err) {
       broadcast({ type: "SYNC_ERROR", error: `Failed to save batch: ${err.message}` });
       syncState.syncing = false;
+      saveState();
       return;
     }
   }
+
+  saveState();
 
   const progress = total ? Math.round((syncState.synced / total) * 100) : undefined;
 
@@ -135,6 +163,7 @@ async function handleBatch(posts, done, total) {
 
   if (done) {
     syncState.syncing = false;
+    saveState();
     broadcast({ type: "SYNC_DONE", synced: syncState.synced, total: syncState.total });
     if (syncState.tabId) {
       try { await chrome.tabs.remove(syncState.tabId); } catch {}

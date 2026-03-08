@@ -4,11 +4,11 @@
 
   let config = null;
   let running = false;
-  let seenTweetIds = new Set();   // IDs scraped this session
-  let knownTweetIds = new Set();  // IDs already in dashboard (for resume)
+  let seenTweetIds = new Set();   // IDs processed this session (dedup within run)
+  let knownTweetIds = new Set();  // IDs already in dashboard (skip sending, but keep scrolling)
   let allPosts = [];
 
-  // Listen for start signal injected by background via executeScript
+  // Listen for start signal from background
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;
     if (event.data?.type === "XBOOK_START") {
@@ -18,11 +18,9 @@
     }
   });
 
-  // Listen for stop signal from background via tab message
+  // Listen for stop signal from background
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "XBOOK_STOP") {
-      running = false;
-    }
+    if (msg.type === "XBOOK_STOP") running = false;
   });
 
   async function startScraping() {
@@ -30,94 +28,72 @@
     seenTweetIds.clear();
     allPosts = [];
 
-    window.scrollTo(0, 0);
-    await sleep(2000); // Let the page fully render
+    // Scroll to the very top first
+    const col = getScrollContainer();
+    if (col) col.scrollTop = 0; else window.scrollTo(0, 0);
+    await sleep(2500);
 
     await scrapeLoop();
   }
 
   async function scrapeLoop() {
     let noNewCount = 0;
-    const MAX_NO_NEW = 6;
-    let consecutiveKnown = 0;
-    const MAX_CONSECUTIVE_KNOWN = 10; // Stop if we see 10 already-synced posts in a row
+    const MAX_NO_NEW = 10; // Must see no new posts for 10 consecutive scrolls before stopping
 
     while (running) {
-      const { newPosts, knownCount } = scrapeVisible();
+      const newPosts = scrapeVisible();
 
       if (newPosts.length > 0) {
         noNewCount = 0;
-        consecutiveKnown = 0;
         allPosts.push(...newPosts);
 
-        // Send batch when buffer is full
+        // Flush complete batches
         while (allPosts.length >= config.batchSize) {
           const batch = allPosts.splice(0, config.batchSize);
           await sendBatch(batch, false, seenTweetIds.size);
-          // After sending, wait the configured delay before continuing scroll
-          await sleep(config.delay + randomJitter(500));
+          await sleep(config.delay + randomJitter(600));
         }
       } else {
-        // Track consecutive known (already-synced) posts seen this scroll
-        if (knownCount > 0) {
-          consecutiveKnown += knownCount;
-          if (consecutiveKnown >= MAX_CONSECUTIVE_KNOWN) {
-            // We've scrolled into already-synced territory — stop early
-            await flushAndDone();
-            return;
-          }
-        } else {
-          noNewCount++;
-          if (noNewCount >= MAX_NO_NEW) {
-            // No new posts found after several scrolls — reached end
-            await flushAndDone();
-            return;
-          }
+        noNewCount++;
+        if (noNewCount >= MAX_NO_NEW) {
+          await flushAndDone();
+          return;
         }
       }
 
-      // Scroll down and wait for X to render new content
-      scrollDown();
-      await sleep(2500 + randomJitter(1000));
+      // Scroll the correct container and wait for X to load new content
+      doScroll();
+      await sleep(3000 + randomJitter(1200));
     }
 
-    // If stopped externally, flush what we have
+    // Externally stopped — flush anything buffered
     await flushAndDone();
   }
 
   async function flushAndDone() {
     running = false;
-    if (allPosts.length > 0) {
-      await sendBatch(allPosts, true, seenTweetIds.size);
-    } else {
-      await sendBatch([], true, seenTweetIds.size);
-    }
+    await sendBatch(allPosts.splice(0), true, seenTweetIds.size);
   }
 
   function scrapeVisible() {
     const newPosts = [];
-    let knownCount = 0;
-
     const articles = document.querySelectorAll('article[data-testid="tweet"]');
 
     for (const article of articles) {
       try {
         const post = extractPost(article);
         if (!post) continue;
-
-        if (seenTweetIds.has(post.tweetId)) continue; // already processed this session
+        if (seenTweetIds.has(post.tweetId)) continue;
         seenTweetIds.add(post.tweetId);
-
-        if (knownTweetIds.has(post.tweetId)) {
-          // Already in dashboard — count as known, don't re-send
-          knownCount++;
-        } else {
+        // Skip known posts (already in dashboard) but still mark as seen
+        // so we don't count them again. Keep scrolling — there may be new ones below.
+        if (!knownTweetIds.has(post.tweetId)) {
           newPosts.push(post);
         }
       } catch {}
     }
 
-    return { newPosts, knownCount };
+    return newPosts;
   }
 
   function extractPost(article) {
@@ -136,39 +112,82 @@
     const postUrl = `https://x.com${href}`;
     const tweetedAt = timeEl?.getAttribute("datetime") || null;
 
-    // Author name — find first non-@ span in the User-Name container
     const authorEl = article.querySelector('[data-testid="User-Name"]');
     let authorName = username;
     if (authorEl) {
       for (const s of authorEl.querySelectorAll("span")) {
         const text = s.textContent.trim();
-        if (text && !text.startsWith("@") && text !== "·" && text.length > 0) {
+        if (text && !text.startsWith("@") && text !== "·") {
           authorName = text;
           break;
         }
       }
     }
 
-    // Profile image
     let profileImage = "";
     const imgEl = article.querySelector('img[src*="profile_images"]');
     if (imgEl) profileImage = imgEl.src;
 
-    // Tweet text content
     const tweetTextEl = article.querySelector('[data-testid="tweetText"]');
-    const content = tweetTextEl ? (tweetTextEl.innerText || tweetTextEl.textContent || "").trim() : "";
+    const content = tweetTextEl
+      ? (tweetTextEl.innerText || tweetTextEl.textContent || "").trim()
+      : "";
 
     return { tweetId, authorName, username, profileImage, content, postUrl, tweetedAt };
   }
+
+  // ------------------------------------------------------------------
+  // Scroll helpers — X renders inside a column div, NOT the window
+  // ------------------------------------------------------------------
+
+  function getScrollContainer() {
+    // X's primary column is the actual scrollable element
+    const selectors = [
+      '[data-testid="primaryColumn"]',
+      'div[aria-label="Timeline: Bookmarks"]',
+      'main [data-testid="cellInnerDiv"]',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el && el.scrollHeight > el.clientHeight + 100) return el;
+    }
+    // Walk up from a tweet article to find a scrollable ancestor
+    const tweet = document.querySelector('article[data-testid="tweet"]');
+    if (tweet) {
+      let el = tweet.parentElement;
+      while (el && el !== document.documentElement) {
+        const style = getComputedStyle(el);
+        if (["scroll", "auto"].includes(style.overflowY) && el.scrollHeight > el.clientHeight + 100) {
+          return el;
+        }
+        el = el.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function doScroll() {
+    const col = getScrollContainer();
+    const amount = (col ? col.clientHeight : window.innerHeight) * 0.85;
+
+    if (col) {
+      col.scrollBy({ top: amount, behavior: "instant" });
+      // Also dispatch a scroll event so X's virtual list triggers loading
+      col.dispatchEvent(new Event("scroll", { bubbles: true }));
+    }
+
+    // Always scroll the window too as a fallback
+    window.scrollBy({ top: amount, behavior: "instant" });
+    window.dispatchEvent(new Event("scroll", { bubbles: true }));
+    document.documentElement.scrollBy({ top: amount, behavior: "instant" });
+  }
+
+  // ------------------------------------------------------------------
 
   async function sendBatch(posts, done, total) {
     return new Promise((resolve) => {
       chrome.runtime.sendMessage({ type: "CONTENT_BATCH", posts, done, total }, resolve);
     });
-  }
-
-  function scrollDown() {
-    window.scrollBy({ top: window.innerHeight * 0.8, behavior: "smooth" });
   }
 
   function sleep(ms) {
