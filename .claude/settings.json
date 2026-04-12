@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(kill 50520)",
+      "Bash(xargs kill:*)",
+      "Bash(npm run:*)",
+      "Bash(curl -s http://localhost:3000/api/bookmarks?limit=1)"
+    ]
+  }
+}
