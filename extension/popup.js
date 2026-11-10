@@ -1,218 +1,103 @@
-// State
-let isSyncing = false;
-let isCounting = false;
+const $ = (id) => document.getElementById(id);
+const busyPhases = new Set(["connecting", "scanning", "saving"]);
+const formatCount = new Intl.NumberFormat();
+const formatDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+let current = { phase: "idle" };
+let lastSuccess;
+let lastAttempt;
+let actionPending = false;
 
-const syncBtn = document.getElementById("syncBtn");
-const countBtn = document.getElementById("countBtn");
-const stopBtn = document.getElementById("stopBtn");
-const statusText = document.getElementById("statusText");
-const statusIcon = document.getElementById("statusIcon");
-const statusDot = document.getElementById("statusDot");
-const progressBar = document.getElementById("progressBar");
-const progressFill = document.getElementById("progressFill");
-const statSynced = document.getElementById("statSynced");
-const statBatch = document.getElementById("statBatch");
-const statTotal = document.getElementById("statTotal");
-const dashUrlInput = document.getElementById("dashUrl");
-const delayInput = document.getElementById("delay");
-const batchSizeInput = document.getElementById("batchSize");
-const openDash = document.getElementById("openDash");
+const copy = {
+  idle: ["Ready to sync", "Sign in to X and run your first sync."],
+  connecting: ["Connecting", "Checking that your dashboard is running."],
+  scanning: ["Reading bookmarks", "Checking all pages for additions and removals."],
+  saving: ["Updating dashboard", "Applying changes to your bookmark library."],
+  done: ["Dashboard up to date", "All available bookmark pages were checked."],
+  counted: ["Bookmark count complete", "All available bookmark pages were counted."],
+  stopped: ["Scan stopped", "Your dashboard was left as it was."],
+  error: ["Sync couldn’t finish", "Try again when X and the dashboard are available."],
+};
 
-// Load saved settings
-chrome.storage.local.get(["dashUrl", "delay", "batchSize", "lastStats"], (data) => {
-  if (data.dashUrl) dashUrlInput.value = data.dashUrl;
-  if (data.delay) delayInput.value = data.delay;
-  if (data.batchSize) batchSizeInput.value = data.batchSize;
-  if (data.lastStats) {
-    statSynced.textContent = data.lastStats.synced || 0;
-    statTotal.textContent = data.lastStats.total || "—";
+function render() {
+  const { phase, found, added, removed, pending, error } = current;
+  const busy = busyPhases.has(phase);
+  document.body.dataset.phase = phase;
+  $("status").textContent = pending ? "Removals need another check" : copy[phase][0];
+  $("detail").textContent = error || (pending
+    ? `${formatCount.format(pending)} missing. A second complete scan will confirm the removals.`
+    : copy[phase][1]);
+  for (const [key, value] of Object.entries({ found, added, removed })) {
+    $(key).textContent = Number.isInteger(value) ? formatCount.format(value) : "—";
   }
-});
-
-// Save settings on change
-[dashUrlInput, delayInput, batchSizeInput].forEach((el) => {
-  el.addEventListener("change", saveSettings);
-});
-
-function saveSettings() {
-  chrome.storage.local.set({
-    dashUrl: dashUrlInput.value,
-    delay: parseInt(delayInput.value),
-    batchSize: parseInt(batchSizeInput.value),
-  });
+  $("sync").disabled = busy || actionPending;
+  $("count").hidden = busy;
+  $("count").disabled = actionPending;
+  $("stop").hidden = !busy || phase === "saving";
+  $("stop").disabled = actionPending;
+  $("last-sync").textContent = lastSuccess
+    ? `Last completed ${formatDate.format(lastSuccess.at)} · @${lastSuccess.account}`
+    : "No completed sync yet";
 }
 
-openDash.addEventListener("click", (e) => {
-  e.preventDefault();
-  chrome.tabs.create({ url: dashUrlInput.value });
-});
+async function request(type, data = {}) {
+  const response = await chrome.runtime.sendMessage({ type, ...data });
+  if (response?.error) throw new Error(response.error);
+  return response;
+}
 
-// Listen for messages from background
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === "SYNC_PROGRESS") {
-    updateProgress(msg);
-  } else if (msg.type === "SYNC_DONE") {
-    onSyncDone(msg);
-  } else if (msg.type === "SYNC_ERROR") {
-    onSyncError(msg.error);
-  } else if (msg.type === "COUNT_PROGRESS") {
-    onCountProgress(msg.count);
-  } else if (msg.type === "COUNT_DONE") {
-    onCountDone(msg.count, msg.stopped);
-  }
-});
-
-// Check if sync is in progress when popup opens
-chrome.runtime.sendMessage({ type: "GET_STATUS" }, (res) => {
-  if (res && res.syncing) {
-    isSyncing = true;
-    setUIState("syncing");
-    if (res.progress) updateProgress(res.progress);
-  }
-});
-
-// ── Sync ──────────────────────────────────────────────────────────────
-
-syncBtn.addEventListener("click", async () => {
-  if (isSyncing || isCounting) return;
-
-  const dashUrl = dashUrlInput.value.trim();
-  const delay = parseInt(delayInput.value) || 3000;
-  const batchSize = parseInt(batchSizeInput.value) || 20;
-
-  saveSettings();
-
-  // Check dashboard is reachable
+async function runAction(type) {
+  actionPending = true;
+  render();
   try {
-    const test = await fetch(`${dashUrl}/api/bookmarks?limit=1`);
-    if (!test.ok) throw new Error("Dashboard returned error");
-    statusDot.classList.add("connected");
-  } catch {
-    setStatus("error", "⚠️", `Cannot reach dashboard at ${dashUrl}`);
-    return;
+    const { status } = await request(type);
+    current = status;
+  } catch (error) {
+    current = { phase: "error", error: error.message };
+  } finally {
+    actionPending = false;
+    render();
   }
-
-  isSyncing = true;
-  setUIState("syncing");
-  setStatus("syncing", "⏳", "Opening X bookmarks...");
-  statSynced.textContent = "0";
-  statBatch.textContent = "0";
-  statTotal.textContent = "—";
-
-  chrome.runtime.sendMessage({
-    type: "START_SYNC",
-    config: { dashUrl, delay, batchSize },
-  });
-});
-
-// ── Count ─────────────────────────────────────────────────────────────
-
-countBtn.addEventListener("click", () => {
-  if (isSyncing || isCounting) return;
-
-  isCounting = true;
-  setUIState("counting");
-  setStatus("syncing", "🔢", "Opening X bookmarks to count...");
-  statTotal.textContent = "—";
-
-  chrome.runtime.sendMessage({ type: "START_COUNT" });
-});
-
-function onCountProgress(count) {
-  isCounting = true;
-  setUIState("counting");
-  setStatus("syncing", "🔢", `Counting... ${count.toLocaleString()} found so far`);
-  statTotal.textContent = count.toLocaleString();
 }
 
-function onCountDone(count, stopped) {
-  isCounting = false;
-  setUIState("idle");
-  const msg = stopped
-    ? `Stopped — ${count.toLocaleString()} counted`
-    : `Total: ${count.toLocaleString()} bookmarks`;
-  setStatus("done", "🔢", msg);
-  statTotal.textContent = count.toLocaleString();
-  chrome.storage.local.set({ lastStats: { synced: parseInt(statSynced.textContent) || 0, total: count } });
-}
-
-// ── Stop ──────────────────────────────────────────────────────────────
-
-stopBtn.addEventListener("click", () => {
-  if (isSyncing) {
-    chrome.runtime.sendMessage({ type: "STOP_SYNC" });
-    isSyncing = false;
-    setUIState("idle");
-    setStatus("idle", "🛑", "Stopped by user");
-  } else if (isCounting) {
-    chrome.runtime.sendMessage({ type: "STOP_COUNT" });
-    isCounting = false;
-    setUIState("idle");
-    setStatus("idle", "🛑", "Count stopped");
+$("sync").addEventListener("click", () => runAction("START_SYNC"));
+$("count").addEventListener("click", () => runAction("COUNT_BOOKMARKS"));
+$("stop").addEventListener("click", () => runAction("STOP_SYNC"));
+$("settings").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = $("settings-status");
+  try {
+    const { dashUrl } = await request("SAVE_SETTINGS", {
+      dashUrl: $("dashboard-url").value,
+      autoSync: $("auto-sync").checked,
+    });
+    $("dashboard-url").value = dashUrl;
+    $("dashboard").href = dashUrl;
+    status.textContent = "Settings saved.";
+  } catch (error) {
+    status.textContent = error.message;
   }
 });
 
-// ── Progress handlers ─────────────────────────────────────────────────
-
-function updateProgress(msg) {
-  isSyncing = true;
-  setUIState("syncing");
-  setStatus("syncing", "⏳", msg.message || "Syncing...");
-  statSynced.textContent = msg.synced ?? statSynced.textContent;
-  statBatch.textContent = msg.batch ?? statBatch.textContent;
-  if (msg.total) statTotal.textContent = msg.total;
-
-  if (msg.progress !== undefined) {
-    progressBar.classList.add("visible");
-    progressFill.style.width = `${Math.min(100, msg.progress)}%`;
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local") {
+    if (changes.lastSuccess) lastSuccess = changes.lastSuccess.newValue;
+    if (changes.lastAttempt) lastAttempt = changes.lastAttempt.newValue;
   }
-}
-
-function onSyncDone(msg) {
-  isSyncing = false;
-  setUIState("idle");
-  setStatus("done", "✅", `Done! Synced ${msg.synced} bookmarks`);
-  statSynced.textContent = msg.synced;
-  progressBar.classList.remove("visible");
-  progressFill.style.width = "0%";
-  chrome.storage.local.set({ lastStats: { synced: msg.synced, total: msg.total } });
-}
-
-function onSyncError(error) {
-  isSyncing = false;
-  setUIState("idle");
-  setStatus("error", "⚠️", error || "An error occurred");
-  progressBar.classList.remove("visible");
-}
-
-// ── UI helpers ────────────────────────────────────────────────────────
-
-function setUIState(state) {
-  if (state === "syncing") {
-    syncBtn.disabled = true;
-    syncBtn.textContent = "Syncing...";
-    countBtn.disabled = true;
-    stopBtn.style.display = "block";
-    stopBtn.textContent = "Stop Sync";
-    progressBar.classList.add("visible");
-  } else if (state === "counting") {
-    syncBtn.disabled = true;
-    countBtn.disabled = true;
-    countBtn.textContent = "Counting...";
-    stopBtn.style.display = "block";
-    stopBtn.textContent = "Stop Count";
-    progressBar.classList.remove("visible");
-  } else {
-    syncBtn.disabled = false;
-    syncBtn.textContent = "Start Sync";
-    countBtn.disabled = false;
-    countBtn.textContent = "Count Bookmarks";
-    stopBtn.style.display = "none";
+  if (area === "session" && changes.job) {
+    current = changes.job.newValue ?? lastAttempt ?? { phase: "idle" };
   }
-}
+  render();
+});
 
-function setStatus(state, icon, text) {
-  statusIcon.textContent = icon;
-  statusText.textContent = text;
-  statusDot.className = "dot" + (state === "done" || state === "syncing" ? " connected" : "");
-}
+request("OPEN_POPUP").then(({ status, settings }) => {
+  current = status;
+  lastAttempt = settings.lastAttempt;
+  lastSuccess = settings.lastSuccess;
+  $("dashboard-url").value = settings.dashUrl;
+  $("dashboard").href = settings.dashUrl;
+  $("auto-sync").checked = settings.autoSync;
+  render();
+}).catch((error) => {
+  current = { phase: "error", error: error.message };
+  render();
+});

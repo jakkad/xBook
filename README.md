@@ -7,7 +7,7 @@ X (Twitter) bookmark manager. Sync your bookmarks from X, organize them with cat
 | Module | Path | Purpose |
 |---|---|---|
 | **Dashboard** | `dashboard/` | Next.js web app to browse, search, and manage bookmarks |
-| **Extension** | `extension/` | Chrome Extension that scrapes bookmarks from x.com |
+| **Extension** | `extension/` | Chrome extension that syncs bookmarks from X |
 | **Categorizer** | `categorizer/` | Scripts to export/import categories via CSV or the Claude API |
 
 ---
@@ -16,44 +16,29 @@ X (Twitter) bookmark manager. Sync your bookmarks from X, organize them with cat
 
 Local Next.js app running on `http://localhost:3000`.
 
-**Setup:**
+Run from the repository root:
+
 ```bash
 cd dashboard
 npm install
+# Set DATABASE_URL="file:./dev.db" in .env if it is missing.
+npx prisma migrate deploy
+npx prisma generate
 npm run dev
 ```
 
-**First run — initialize the database:**
-```bash
-cd dashboard
-npx prisma migrate dev --name init
-```
-
-Features: search, filter by category/tag, bulk actions, category and tag management.
-
-See [dashboard/README.md](dashboard/README.md) for full details.
+See [dashboard/README.md](dashboard/README.md) for the dashboard API and structure.
 
 ---
 
 ## 2. Extension
 
-Chrome Extension (Manifest V3) that opens `x.com/i/bookmarks`, auto-scrolls, and sends posts to the dashboard in batches.
+Load the `extension/` folder from `chrome://extensions` with **Developer mode** enabled. If xBook is already installed, click **Reload**. Sign in to X and click **Sync now** in the popup. Use **Count only** to check how many bookmarks X returns without updating the dashboard.
 
-**Setup:**
-1. Open Chrome → `chrome://extensions`
-2. Enable **Developer mode**
-3. Click **Load unpacked** → select the `extension/` folder
-4. Make sure the dashboard is running at `http://localhost:3000`
-
-**Usage:**
-1. Click the xBook icon in the toolbar
-2. Set the Dashboard URL if needed (default: `http://localhost:3000`)
-3. Click **Sync** — the extension will open x.com/i/bookmarks and start scraping
-
-**Settings (popup):**
-- `Dashboard URL` — where to POST bookmarks
-- `Batch size` — posts per API call (default: 20)
-- `Scroll delay` — ms between scrolls (default: 3000) — increase if X flags the account
+- xBook scans the signed-in account's main bookmark timeline. It adds new posts and removes bookmarks missing from a complete scan. Initial imports into an existing library, empty results, and large drops may require a second complete scan before removing anything.
+- After the first successful sync, automatic checks run when Chrome starts, when you reopen the popup after two minutes, every 30 minutes, and shortly after supported bookmark changes on X. Chrome must be running and signed in to X, and the dashboard must be reachable. Turn automatic sync off in **Settings**.
+- Deleting from the dashboard hides the bookmark in xBook across future syncs. To remove a bookmark from X, use X's bookmark control. The next successful sync brings that change to the dashboard.
+- Each dashboard database links to one X account. X supplies the bookmark pages through the signed-in browser session. xBook keeps request headers in the X tab and sends bookmark data only to the configured local dashboard. Errors or interrupted scans leave the current library in place.
 
 ---
 
@@ -101,8 +86,9 @@ xBook/
 │   └── ...
 ├── extension/          # Chrome Extension MV3
 │   ├── manifest.json
-│   ├── content.js      # Scraper (runs on x.com/i/bookmarks)
-│   ├── background.js   # Service worker (POSTs to dashboard)
+│   ├── content.js      # Isolated bridge for the scan tab
+│   ├── x-source.js     # Reads the signed-in bookmark timeline
+│   ├── background.js   # Schedules scans and updates the dashboard
 │   ├── popup.html/js   # Sync UI
 │   └── icons/
 └── categorizer/        # Categorization scripts
