@@ -1,4 +1,5 @@
-const DEFAULT_URL = "http://localhost:3000";
+import { applySnapshot, getScanState } from "./library-db.js";
+
 const BOOKMARKS_URL = "https://x.com/i/bookmarks";
 const SOURCE_ORIGINS = new Set(["https://x.com", "https://twitter.com"]);
 const PERIODIC = "xbook-periodic";
@@ -15,40 +16,14 @@ function enqueue(task) {
 }
 
 async function settings() {
-  const saved = await chrome.storage.local.get(["dashUrl", "autoSync", "lastSuccess", "lastAttempt"]);
-  let dashUrl = saved.dashUrl || DEFAULT_URL;
-  try { dashUrl = dashboardUrl(dashUrl); } catch {}
-  return { ...saved, dashUrl, autoSync: saved.autoSync !== false };
-}
-
-function dashboardUrl(value) {
-  let url;
-  try { url = new URL(value.trim()); } catch {}
-  if (!url) throw new Error("Enter a local dashboard URL such as http://localhost:3000.");
-  if (url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname)
-    || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error("Enter a local dashboard URL such as http://localhost:3000.");
-  }
-  return url.origin;
-}
-
-async function dashboardRequest(url, options, includeKnown = false) {
-  let response;
-  try {
-    response = await fetch(`${url}/api/bookmarks/sync${includeKnown ? "?known=1" : ""}`, {
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-      ...options,
-    });
-  } catch {
-    throw new Error("Could not reach the dashboard. Make sure it is running and try again.");
-  }
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data) {
-    throw new Error(data?.error || "The dashboard sync endpoint is unavailable. Update the dashboard and try again.");
-  }
-  return data;
+  const { autoSync, lastSuccess, lastAttempt } = await chrome.storage.local.get([
+    "autoSync", "lastSuccess", "lastAttempt",
+  ]);
+  return {
+    autoSync: autoSync !== false,
+    lastSuccess: lastSuccess?.dashUrl ? undefined : lastSuccess,
+    lastAttempt: lastAttempt?.dashUrl ? undefined : lastAttempt,
+  };
 }
 
 async function status() {
@@ -63,7 +38,7 @@ async function updateJob(job, patch) {
 }
 
 async function finish(job, phase, patch = {}) {
-  const result = { phase, dashUrl: job.dashUrl, found: job.found, at: Date.now(), ...patch };
+  const result = { phase, found: job.found, at: Date.now(), ...patch };
   const record = { lastAttempt: result };
   if (phase === "done") record.lastSuccess = result;
   await chrome.storage.local.set(record);
@@ -93,20 +68,16 @@ async function start(trigger, mode = "sync") {
 
   const config = await settings();
   if (trigger !== "manual") {
-    if (!config.autoSync || config.lastSuccess?.dashUrl !== config.dashUrl) return status();
+    if (!config.autoSync || !config.lastSuccess) return status();
     if (trigger === "popup" && Date.now() - (config.lastAttempt?.at ?? 0) < STALE_MS) return status();
   }
 
-  const job = { runId: crypto.randomUUID(), mode, phase: "connecting", dashUrl: config.dashUrl, found: 0 };
+  const job = { runId: crypto.randomUUID(), mode, phase: "connecting", found: 0 };
   await updateJob(job, {});
   await chrome.alarms.create(WATCHDOG, { periodInMinutes: 1 });
   try {
     if (mode === "sync") {
-      job.dashUrl = dashboardUrl(job.dashUrl);
-      const state = await dashboardRequest(job.dashUrl, undefined, true);
-      if (!Number.isInteger(state.revision) || !Array.isArray(state.knownIds)) {
-        throw new Error("Update the dashboard to enable bookmark reconciliation.");
-      }
+      const state = await getScanState();
       job.revision = state.revision;
       await chrome.storage.session.set({ knownIds: state.knownIds });
     }
@@ -128,13 +99,22 @@ function sourceUrl(sender) {
 
 async function handle(message, sender) {
   const url = sourceUrl(sender);
-  if (sender.url === chrome.runtime.getURL("popup.html")) {
+  if (["popup.html", "library.html"].some((page) => sender.url === chrome.runtime.getURL(page))) {
     switch (message.type) {
       case "OPEN_POPUP": {
         // Return the current status immediately, then perform any due check.
         const current = await status();
         enqueue(() => start("popup"));
         return { status: current, settings: await settings() };
+      }
+      case "GET_STATUS":
+        return { status: await status(), settings: await settings() };
+      case "RESET_SYNC_STATUS": {
+        const { job } = await chrome.storage.session.get("job");
+        if (job) await finish(job, "stopped");
+        await chrome.alarms.clear(RETRY);
+        await chrome.storage.local.remove(["lastAttempt", "lastSuccess"]);
+        return { status: { phase: "idle" } };
       }
       case "START_SYNC":
         return { status: await start("manual") };
@@ -145,11 +125,10 @@ async function handle(message, sender) {
         return { status: job ? await finish(job, "stopped") : await status() };
       }
       case "SAVE_SETTINGS": {
-        const dashUrl = dashboardUrl(message.dashUrl);
         const autoSync = message.autoSync !== false;
-        await chrome.storage.local.set({ dashUrl, autoSync });
+        await chrome.storage.local.set({ autoSync });
         if (!autoSync) await chrome.alarms.clear(RETRY);
-        return { dashUrl, autoSync };
+        return { autoSync };
       }
     }
   }
@@ -157,13 +136,12 @@ async function handle(message, sender) {
   if (!url) return {};
   if (message.type === "X_BOOKMARK_CHANGED") {
     const config = await settings();
-    if (config.autoSync && config.lastSuccess?.account === message.account && message.account
-      && config.lastSuccess.dashUrl === config.dashUrl) await scheduleRetry();
+    if (config.autoSync && message.account && config.lastSuccess?.account === message.account) await scheduleRetry();
     return {};
   }
 
   const { job } = await chrome.storage.session.get("job");
-  if (!job || job.tabId !== sender.tab.id || !/^\/i\/(bookmarks|history)\/?$/.test(url.pathname)) return {};
+  if (!job || job.tabId !== sender.tab?.id || !/^\/i\/(bookmarks|history)\/?$/.test(url.pathname)) return {};
   if (message.type === "SCAN_READY") {
     await updateJob(job, { documentId: sender.documentId, found: 0 });
     const { knownIds } = await chrome.storage.session.get("knownIds");
@@ -195,15 +173,11 @@ async function handle(message, sender) {
     if (!Array.isArray(message.posts)) return {};
     await updateJob(job, { phase: "saving", found: message.posts.length });
     try {
-      const data = await dashboardRequest(job.dashUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scanId: job.runId,
-          revision: job.revision,
-          account: message.account,
-          posts: message.posts,
-        }),
+      const data = await applySnapshot({
+        scanId: job.runId,
+        revision: job.revision,
+        account: message.account,
+        posts: message.posts,
       });
       await finish(job, "done", data);
     } catch (error) {

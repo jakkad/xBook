@@ -1,2 +1,5 @@
 # CSV exports — local only
 categorizer/data/*.csv
+
+# Previous local dashboard and personal library export
+/.xbook-legacy/

@@ -76,15 +76,6 @@ button:not(:disabled):hover { filter: brightness(1.12); }
 details { border-top: 1px solid var(--border); padding-top: 10px; }
 summary { cursor: pointer; width: fit-content; }
 form { display: grid; gap: 7px; margin-top: 12px; }
-input[type="url"] {
-  width: 100%;
-  min-height: 34px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 8px;
-  background: #1a1b21;
-  color: inherit;
-}
 .checkbox { display: flex; align-items: center; gap: 7px; margin-top: 3px; }
 input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
 .help { margin: 0; font-size: 11px; }

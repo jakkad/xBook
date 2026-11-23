@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto-Organize · xBook</title>
+  <link rel="icon" href="icons/icon48.png">
+  <link rel="stylesheet" href="library.css">
+  <link rel="stylesheet" href="organize.css">
+  <script type="module" src="organize.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><img src="icons/icon48.png" alt="" width="34" height="34"><strong>xBook</strong></div>
+    <nav aria-label="Library">
+      <a class="nav-item organize-link" href="library.html">All bookmarks</a>
+      <a class="nav-item organize-link" aria-current="page" href="organize.html">Auto-Organize</a>
+    </nav>
+    <div class="sidebar-footer"><span class="local-dot"></span> Stored on this device</div>
+  </aside>
+  <main>
+    <div class="workspace organize-workspace">
+      <header class="library-heading">
+        <div><h1>Auto-Organize</h1><p class="muted">Suggest categories and tags, then review them before applying.</p></div>
+      </header>
+
+      <section class="organize-panel" aria-label="Bookmark scope">
+        <label class="field" for="scope">Bookmarks to organize</label>
+        <select id="scope" disabled>
+          <option value="uncategorized">Uncategorized bookmarks</option>
+          <option value="all">All bookmarks</option>
+        </select>
+        <span id="scope-count" class="muted" role="status"></span>
+      </section>
+
+      <div class="organize-modes" role="group" aria-label="Organization method">
+        <button id="api-mode" type="button" aria-pressed="true" aria-controls="api-panel">Connect an API key</button>
+        <button id="manual-mode" type="button" aria-pressed="false" aria-controls="manual-panel">Do it manually</button>
+      </div>
+
+      <section id="api-panel" class="organize-panel" aria-labelledby="api-title">
+        <h2 id="api-title">AI provider</h2>
+        <div class="provider-row">
+          <label class="field">Provider <select id="provider"></select></label>
+          <a id="provider-key-link" target="_blank" rel="noopener noreferrer">Get an API key ↗</a>
+        </div>
+        <form id="connection-form">
+          <label class="field">API key <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Enter your API key"></label>
+          <details>
+            <summary>Model settings</summary>
+            <label class="field model-field">Model ID <input id="model" type="text" autocomplete="off" spellcheck="false" maxlength="120"></label>
+          </details>
+          <div class="form-actions">
+            <button id="save-key" type="submit" disabled>Save connection</button>
+            <button id="remove-key" type="button" hidden>Remove key</button>
+          </div>
+        </form>
+        <p id="key-status" class="muted" role="status"></p>
+        <p class="muted">Your key is stored in this browser profile. Generating suggestions sends bookmark text, author handles, and labels to the selected provider. API charges may apply.</p>
+        <div class="form-actions">
+          <button id="generate" type="button" class="primary" disabled>Generate suggestions</button>
+          <button id="cancel-run" type="button" hidden>Cancel</button>
+        </div>
+      </section>
+
+      <section id="manual-panel" class="organize-panel" aria-labelledby="manual-title" hidden>
+        <h2 id="manual-title">Use your own AI chat</h2>
+        <p class="muted">Paste the prompt into your AI chat and attach the exported JSON. Copy its JSON reply or save it to a file, then bring it back here.</p>
+        <label class="field">Prompt <textarea id="prompt" rows="5" readonly></textarea></label>
+        <div class="form-actions">
+          <button id="copy-prompt" type="button">Copy prompt</button>
+          <button id="export-data" type="button" disabled>Export bookmark data</button>
+        </div>
+        <div class="manual-import">
+          <label class="field">AI response <textarea id="response" rows="5" spellcheck="false" placeholder="Paste the AI’s JSON response here"></textarea></label>
+          <label class="field">Or choose a JSON file <input id="response-file" type="file" accept=".json,application/json"></label>
+          <button id="review-response" type="button" class="primary" disabled>Review response</button>
+        </div>
+      </section>
+
+      <p id="organize-status" class="muted" role="status"></p>
+      <p id="organize-error" role="alert"></p>
+      <section id="review" class="organize-panel" aria-labelledby="review-title" hidden>
+        <h2 id="review-title">Review suggestions</h2>
+        <p id="review-summary" class="muted"></p>
+        <div class="suggestion-scroll">
+          <table>
+            <thead><tr><th scope="col">Bookmark</th><th scope="col">Category</th><th scope="col">Tags</th></tr></thead>
+            <tbody id="suggestions"></tbody>
+          </table>
+        </div>
+        <p class="muted">Applying suggestions adds labels to your bookmarks and keeps your existing labels.</p>
+        <div class="form-actions">
+          <button id="apply" type="button" class="primary">Apply suggestions</button>
+          <button id="discard" type="button">Discard</button>
+          <a href="library.html">Back to library</a>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,35 @@
+.organize-workspace { max-width: 920px; margin-inline: auto; }
+.organize-workspace .library-heading p { margin: 9px 0 0; }
+.organize-panel { padding: 20px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+.organize-panel h2 { margin: 0 0 12px; font-size: 19px; letter-spacing: -.02em; }
+.organize-panel p { line-height: 1.5; }
+.organize-panel p:empty, #organize-status:empty, #organize-error:empty { display: none; }
+.organize-panel input:not([type="file"]), .organize-panel select, .organize-panel button:not(.primary) { background: var(--sidebar); }
+.organize-panel button:not(:disabled):not(.primary):hover { background: var(--raised); }
+.organize-modes, .provider-row { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.organize-modes { margin-block: 20px 10px; gap: 7px; }
+.provider-row label { flex: 1; min-width: 180px; }
+.provider-row a { padding-block: 9px; }
+#scope { margin: 7px 10px 0 0; }
+#connection-form { margin-top: 14px; display: grid; gap: 10px; }
+#connection-form input { width: 100%; }
+#connection-form .form-actions { margin-top: 0; }
+#connection-form details { color: var(--muted); }
+#connection-form summary { cursor: pointer; width: fit-content; }
+.model-field { margin-top: 8px; }
+textarea { font: inherit; color: inherit; width: 100%; background: var(--sidebar); border: 1px solid var(--border); border-radius: 7px; padding: 9px 11px; resize: vertical; }
+.manual-import { display: grid; justify-items: start; gap: 12px; padding-top: 16px; margin-top: 18px; border-top: 1px solid var(--border); }
+.manual-import .field { width: 100%; min-width: 0; }
+.manual-import input[type="file"] { width: 100%; }
+#organize-error { color: var(--danger); }
+#review { margin-top: 18px; }
+#review .form-actions { align-items: center; }
+.suggestion-scroll { max-height: 400px; overflow: auto; }
+.suggestion-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
+.suggestion-scroll th, .suggestion-scroll td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+.suggestion-scroll th { position: sticky; top: 0; background: var(--surface); }
+.suggestion-scroll td:first-child { width: 45%; }
+@media (max-width: 540px) {
+  .organize-workspace { padding-top: 19px; }
+  .organize-panel { padding: 14px; }
+}

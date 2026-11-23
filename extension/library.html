@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>xBook Library</title>
+  <link rel="icon" href="icons/icon48.png">
+  <link rel="stylesheet" href="library.css">
+  <script type="module" src="library.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><img src="icons/icon48.png" alt="" width="34" height="34"><strong>xBook</strong></div>
+    <nav id="navigation" aria-label="Library filters">
+      <div id="views"></div>
+      <a class="nav-item organize-link" href="organize.html">Auto-Organize</a>
+      <section class="nav-section">
+        <div class="section-heading"><h2>Categories</h2><button type="button" data-manage="categories" aria-label="Manage categories" title="Manage categories">+</button></div>
+        <div id="categories"></div>
+      </section>
+      <section class="nav-section">
+        <div class="section-heading"><h2>Tags</h2><button type="button" data-manage="tags" aria-label="Manage tags" title="Manage tags">+</button></div>
+        <div id="tags"></div>
+      </section>
+    </nav>
+    <div class="sidebar-footer"><span class="local-dot"></span> Stored on this device</div>
+  </aside>
+  <main>
+    <header class="toolbar">
+      <label class="search"><span aria-hidden="true"></span><input id="search" type="search" aria-label="Search bookmarks" placeholder="Search bookmarks"></label>
+      <div class="toolbar-actions">
+        <button id="backup" type="button">Backups</button>
+        <button id="sync" type="button" class="primary" disabled>Sync now</button>
+        <button id="stop" type="button" hidden>Stop scan</button>
+      </div>
+    </header>
+    <div class="workspace">
+      <header class="library-heading">
+        <div><h1 id="view-title">All bookmarks</h1><p id="view-count" class="muted"></p></div>
+        <div class="view-actions">
+          <button type="button" id="select" aria-pressed="false">Select</button>
+          <button type="button" id="layout" aria-label="Switch to list view">List view</button>
+          <select id="sort" aria-label="Sort bookmarks">
+            <option value="saved-desc">Recently saved</option>
+            <option value="saved-asc">Oldest saved</option>
+            <option value="posted-desc">Post date</option>
+          </select>
+        </div>
+      </header>
+      <p id="sync-status" class="muted sync-status" role="status"></p>
+      <p id="notice" role="status"></p>
+      <div id="selection" hidden>
+        <strong id="selected-count"></strong>
+        <button id="assign-selected" type="button">Assign labels</button>
+        <button id="hide-selected" type="button" class="danger">Hide</button>
+        <button id="select-page" type="button">Select page</button>
+        <button id="clear-selected" type="button">Clear selection</button>
+      </div>
+      <div id="bookmarks" class="bookmarks" aria-label="Bookmarks"></div>
+      <div id="empty" class="empty" hidden>
+        <h2 id="empty-title"></h2><p id="empty-description" class="muted"></p>
+      </div>
+      <nav id="pagination" aria-label="Bookmark pages" hidden>
+        <button id="previous" type="button">Previous</button>
+        <span id="page-number" class="muted"></span>
+        <button id="next" type="button">Next</button>
+      </nav>
+    </div>
+  </main>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header class="dialog-heading"><h2 id="dialog-title"></h2><button id="close-dialog" type="button" aria-label="Close dialog">×</button></header>
+    <div id="dialog-body"></div>
+    <p id="dialog-error" role="alert"></p>
+  </dialog>
+</body>
+</html>

@@ -1,15 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "xBook — X Bookmark Sync",
-  "version": "2.0.0",
+  "name": "xBook \u2014 X Bookmark Library",
+  "version": "3.1.0",
   "minimum_chrome_version": "120",
-  "description": "Keep your local xBook dashboard in sync with X bookmarks.",
-  "permissions": ["alarms", "storage"],
+  "description": "Sync and organize X bookmarks in a library stored on this device.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "unlimitedStorage"
+  ],
   "host_permissions": [
     "https://x.com/*",
-    "https://twitter.com/*",
-    "http://localhost/*",
-    "http://127.0.0.1/*"
+    "https://twitter.com/*"
   ],
   "action": {
     "default_popup": "popup.html",
@@ -21,19 +23,35 @@
     "128": "icons/icon128.png"
   },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["https://x.com/*", "https://twitter.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start"
     },
     {
-      "matches": ["https://x.com/*", "https://twitter.com/*"],
-      "js": ["x-source.js"],
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "x-source.js"
+      ],
       "world": "MAIN",
       "run_at": "document_start"
     }
+  ],
+  "optional_host_permissions": [
+    "https://api.openai.com/*",
+    "https://api.anthropic.com/*",
+    "https://generativelanguage.googleapis.com/*"
   ]
 }

@@ -9,13 +9,13 @@ let actionPending = false;
 
 const copy = {
   idle: ["Ready to sync", "Sign in to X and run your first sync."],
-  connecting: ["Connecting", "Checking that your dashboard is running."],
+  connecting: ["Connecting", "Opening your local library."],
   scanning: ["Reading bookmarks", "Checking all pages for additions and removals."],
-  saving: ["Updating dashboard", "Applying changes to your bookmark library."],
-  done: ["Dashboard up to date", "All available bookmark pages were checked."],
+  saving: ["Updating library", "Applying changes to your bookmark library."],
+  done: ["Library up to date", "All available bookmark pages were checked."],
   counted: ["Bookmark count complete", "All available bookmark pages were counted."],
-  stopped: ["Scan stopped", "Your dashboard was left as it was."],
-  error: ["Sync couldn’t finish", "Try again when X and the dashboard are available."],
+  stopped: ["Scan stopped", "Your library was left as it was."],
+  error: ["Sync couldn’t finish", "Check that you’re signed in to X and try again."],
 };
 
 function render() {
@@ -66,12 +66,9 @@ $("settings").addEventListener("submit", async (event) => {
   event.preventDefault();
   const status = $("settings-status");
   try {
-    const { dashUrl } = await request("SAVE_SETTINGS", {
-      dashUrl: $("dashboard-url").value,
+    await request("SAVE_SETTINGS", {
       autoSync: $("auto-sync").checked,
     });
-    $("dashboard-url").value = dashUrl;
-    $("dashboard").href = dashUrl;
     status.textContent = "Settings saved.";
   } catch (error) {
     status.textContent = error.message;
@@ -93,8 +90,6 @@ request("OPEN_POPUP").then(({ status, settings }) => {
   current = status;
   lastAttempt = settings.lastAttempt;
   lastSuccess = settings.lastSuccess;
-  $("dashboard-url").value = settings.dashUrl;
-  $("dashboard").href = settings.dashUrl;
   $("auto-sync").checked = settings.autoSync;
   render();
 }).catch((error) => {
