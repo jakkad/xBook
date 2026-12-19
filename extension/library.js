@@ -3,6 +3,7 @@ import {
 } from "./library-db.js";
 
 const $ = (id) => document.getElementById(id);
+const sortControl = $("sort");
 const PAGE_SIZE = 24;
 const numbers = new Intl.NumberFormat();
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -202,11 +203,18 @@ function render() {
       ...post.categoryIds.map((id) => categoryMap.get(id)?.name),
       ...post.tagIds.map((id) => tagMap.get(id)?.name),
     ].some((text) => text?.toLowerCase().includes(query))));
-  const sort = $("sort").value;
+  const sort = sortControl.value;
   posts.sort((a, b) => {
+    if (sort === "posted-desc" || sort === "posted-asc") {
+      const postedA = Date.parse(a.tweetedAt);
+      const postedB = Date.parse(b.tweetedAt);
+      const undated = Number(Number.isNaN(postedA)) - Number(Number.isNaN(postedB));
+      if (undated) return undated;
+      const byPosted = sort === "posted-asc" ? postedA - postedB : postedB - postedA;
+      if (byPosted) return byPosted;
+    }
     const bySaved = Date.parse(b.createdAt) - Date.parse(a.createdAt);
-    const byPosted = (Date.parse(b.tweetedAt) || 0) - (Date.parse(a.tweetedAt) || 0);
-    return (sort === "saved-asc" ? -bySaved : sort === "posted-desc" ? byPosted || bySaved : bySaved)
+    return (sort === "saved-asc" ? -bySaved : bySaved)
       || b.tweetId.length - a.tweetId.length || b.tweetId.localeCompare(a.tweetId);
   });
   const pages = Math.max(1, Math.ceil(posts.length / PAGE_SIZE));
@@ -464,7 +472,15 @@ document.querySelectorAll("[data-manage]").forEach((node) => {
   node.addEventListener("click", () => manageLabels(node.dataset.manage));
 });
 $("search").addEventListener("input", () => { page = 1; render(); });
-$("sort").addEventListener("change", () => { page = 1; render(); });
+const savedSort = localStorage.getItem("xbook-sort");
+if (Array.from(sortControl.options).some(({ value }) => value === savedSort)) {
+  sortControl.value = savedSort;
+}
+sortControl.addEventListener("change", () => {
+  localStorage.setItem("xbook-sort", sortControl.value);
+  page = 1;
+  render();
+});
 $("previous").addEventListener("click", () => changePage(page - 1));
 $("next").addEventListener("click", () => changePage(page + 1));
 $("select").addEventListener("click", () => {
